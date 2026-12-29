@@ -28,8 +28,8 @@ public final class Constants {
 
     public static final List<CameraConfig> CAMERAS = List.of(
       new CameraConfig("frontCam", new Transform3d(new Translation3d(0.1649, 0.0114, 0.7684), new Rotation3d(0.01746, 0.01244, -0.00000))),
-      new CameraConfig("rightCam", new Transform3d()),
-      new CameraConfig("leftCam", new Transform3d())
+      new CameraConfig("rightCam", new Transform3d(new Translation3d(0.1789, -0.0484, 0.7962), new Rotation3d(0.00272, 0.04219, -0.93564))),
+      new CameraConfig("leftCam", new Transform3d(new Translation3d(0.1521, 0.0900, 0.7467), new Rotation3d(0.03516, -0.01244, 0.77180)))
     );
 
     /** Field map to use, from src/main/deploy/fields. Redeploy after changing this or the file. */

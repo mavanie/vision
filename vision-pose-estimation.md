@@ -149,14 +149,19 @@ explained in [Coordinate Systems](https://docs.photonvision.org/en/latest/docs/a
    [TurntableCalibration.java](src/main/java/first/robot/vision/TurntableCalibration.java):
    put a tag in front of the robot, spin the robot in place, and the code fits the circle the
    camera travels on. It finds the camera's distance from the spin axis, height, and tilt.
-2. **Other two cameras:** park the robot where all three cameras have a MultiTag result at the
-   same time. MultiTag gives each camera's pose on the field, so the difference between two of
-   them is how the cameras are mounted relative to each other:
+2. **Other two cameras:** use
+   [OtherCamerasCalibration.java](src/main/java/first/robot/vision/OtherCamerasCalibration.java):
+   park the robot where every camera sees a tag that is in the field map. They can be different
+   tags. The first camera gives the robot's pose on the field, and each other camera's pose on the
+   field is compared to it:
 
    ```java
-   // fieldToA and fieldToB: each camera's MultiTag pose, taken while the robot is still.
-   Transform3d robotToB = robotToA.plus(new Transform3d(fieldToA, fieldToB));
+   // fieldToA and fieldToB: each camera's pose on the field, averaged while the robot is still.
+   Pose3d fieldToRobot = fieldToA.transformBy(robotToA.inverse());
+   Transform3d robotToB = new Transform3d(fieldToRobot, fieldToB);
    ```
+
+   One tag per camera is enough, but seeing 2+ tags (MultiTag) is more accurate.
 
 **Running step 1 from the dashboard:**
 
@@ -172,7 +177,7 @@ explained in [Coordinate Systems](https://docs.photonvision.org/en/latest/docs/a
    new Transform3d(new Translation3d(0.5, 0.0, 0.5), new Rotation3d(0, 0, 0));
    ```
 
-5. The result isn't saved. Paste it, without the `;`, into that camera's entry in `CAMERAS` in
+5. The result isn't saved. Paste it into that camera's entry in `CAMERAS` in
    [Constants.java](src/main/java/first/robot/Constants.java):
 
    ```java
@@ -181,6 +186,13 @@ explained in [Coordinate Systems](https://docs.photonvision.org/en/latest/docs/a
 
 Nothing reports how good the result is, so run it two or three times and check that the results
 agree with each other and with a tape measure.
+
+**Running step 2 from the dashboard:**
+
+1. Finish step 1 and redeploy with the first camera's result in `CAMERAS`.
+2. Park the robot where every camera sees a tag, and don't move it.
+3. Turn on `/Tunables/Calibration/RunOthers`. It works while disabled and stops after 3 seconds.
+4. Paste `Calibration/rightCam` and `Calibration/leftCam` into their entries in `CAMERAS`.
 
 The calibration relies on two things it can't measure:
 

@@ -19,6 +19,7 @@ import org.wpilib.system.Filesystem;
 import org.wpilib.telemetry.Telemetry;
 import org.wpilib.tunable.Tunables;
 import first.robot.Constants.VisionConstants;
+import first.robot.vision.OtherCamerasCalibration;
 import first.robot.vision.TurntableCalibration;
 
 /**
@@ -39,12 +40,14 @@ public class VisionSubsystem extends SubsystemBase {
   private Field field = new Field(); // has no tags until the field map is loaded
 
   private final TurntableCalibration calibration = new TurntableCalibration();
+  private final OtherCamerasCalibration otherCamerasCalibration = new OtherCamerasCalibration();
 
   public VisionSubsystem() {
     publishFieldLayout();
 
-    // A button on the dashboard, under /Tunables/Calibration.
+    // Buttons on the dashboard, under /Tunables/Calibration.
     Tunables.publish("Calibration/Run", calibrateCamera());
+    Tunables.publish("Calibration/RunOthers", calibrateOtherCameras());
   }
 
   /**
@@ -59,6 +62,30 @@ public class VisionSubsystem extends SubsystemBase {
         .finallyDo(calibration::finish)
         .ignoringDisable(true)
         .withName("CalibrateCamera");
+  }
+
+  /**
+   * Finds where the other cameras are on the robot from the first one. Park the robot where every
+   * camera sees a tag in the field map, then start it. It stops by itself. Works while disabled.
+   */
+  public Command calibrateOtherCameras() {
+    return startRun(
+            () -> {
+              // Throw away results from before the robot was parked.
+              cameras.forEach(PhotonCamera::getAllUnreadResults);
+              otherCamerasCalibration.start(field);
+            },
+            () -> {
+              for (PhotonCamera camera : cameras) {
+                for (var result : camera.getAllUnreadResults()) {
+                  otherCamerasCalibration.addResult(camera.getName(), result);
+                }
+              }
+            })
+        .withTimeout(3)
+        .finallyDo(otherCamerasCalibration::finish)
+        .ignoringDisable(true)
+        .withName("CalibrateOtherCameras");
   }
 
   private void publishFieldLayout() {
