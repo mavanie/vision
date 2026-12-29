@@ -148,7 +148,7 @@ public class Vision extends SubsystemBase {
 
   /**
    * Finds where the front camera is on the robot, assuming its yaw is 0. Start it, spin the robot in
-   * place in front of any tag in the field layout, then stop it to get the result. Works while
+   * place in front of tag 1, then stop it to get the result. Works while
    * disabled.
    */
   public Command calibrateFrontCamera() {

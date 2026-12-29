@@ -33,21 +33,8 @@ field, so seeing one lets us correct the drift.
 3. Each pose goes to the swerve pose estimator with how much to trust it. More tags and shorter
    distances are trusted more.
 
-The cameras are never combined with each other. Each one gives its own answer, and the swerve pose
-estimator blends them with the odometry.
-
 This relies on two things being right: the **field layout** (where the tags are) and the **camera
 positions** (where each camera is on the robot).
-
-### Code
-
-| File | Purpose |
-|---|---|
-| [Vision.java](src/main/java/first/robot/subsystems/Vision.java) | Reads the cameras, updates the swerve pose, sends the field layout to PhotonVision |
-| [Constants.java](src/main/java/first/robot/Constants.java) | `CAMERAS` (names and positions) and `FIELD_LAYOUT_FILE` |
-| [FrontCameraCalibration.java](src/main/java/first/robot/vision/FrontCameraCalibration.java) | Finds where `frontCam` is |
-| [SideCameraCalibration.java](src/main/java/first/robot/vision/SideCameraCalibration.java) | Finds where `rightCam` and `leftCam` are |
-| [Swerve.java](src/main/java/first/robot/subsystems/Swerve.java) | Holds the robot's pose. Its constants are made up until we have a swerve robot. |
 
 ## Updating the field layout
 
@@ -61,41 +48,45 @@ PhotonVision, so don't upload one to PhotonVision by hand.
 5. Check that `Vision/fieldLayoutName` shows the right name. If the file is missing or broken, the
    console says "Could not load field layout" and PhotonVision keeps its old layout.
 
-## Calibrating the cameras
+## Setting the camera positions
 
-This finds where each camera is on the robot. Redo it whenever a camera is moved or bumped.
+The robot code needs to know where each camera is on the robot. We set `frontCam` by hand, then use
+MultiTag to work out `rightCam` and `leftCam` from it. Redo this whenever a camera is moved or bumped.
 
 **Before you start:** the field layout must be right, and each camera needs a lens calibration in
-PhotonVision at the resolution it runs at. Errors in either one carry over. Both steps below work
-while the robot is disabled.
+PhotonVision at the resolution it runs at. Errors in either one carry over.
 
-### Step 1: frontCam
+### Step 1: Set frontCam
 
-1. Put the robot where `frontCam` sees a tag that is in the field layout.
-2. Turn on `/Tunables/Calibration/CalibrateFrontCamera`.
-3. Slowly spin the robot in place, at least 45°, keeping the tag in view.
-   `Calibration/frontCam/sampleCount` should go up.
-4. Turn off `CalibrateFrontCamera`.
-5. Copy `Calibration/frontCam/transform` into the `frontCam` entry of `CAMERAS`, and deploy.
+1. Get the position of the `frontCam` lens from CAD or a tape measure. Measure from the center of the
+   robot, at floor level.
+2. Enter it in the `frontCam` entry of `CAMERAS` in `Constants.java`, and deploy.
 
-The camera swings around the robot's center as it spins, and the code fits that circle. Two things
-can't be measured this way:
+```java
+new Transform3d(new Translation3d(x, y, z), new Rotation3d(roll, pitch, yaw))
+```
 
-- **Height** comes from the tag's height (`z`) in the field layout.
-- **Yaw** is assumed to be 0, so the way `frontCam` points is the front of the robot.
+| Value | Unit | Positive means |
+|---|---|---|
+| `x`, `y`, `z` | meters | forward, left, up |
+| `roll` | radians | left side of the camera tilted up |
+| `pitch` | radians | camera pointing down |
+| `yaw` | radians | camera turned left |
 
-### Step 2: rightCam and leftCam
+### Step 2: Calculate rightCam and leftCam
 
-1. Park the robot where every camera sees a tag that is in the field layout. They can be different
-   tags, and 2+ tags per camera is better.
-2. Turn on `/Tunables/Calibration/CalibrateSideCameras`, and don't move the robot. It stops after 3 seconds.
+1. Park the robot where every camera sees 2+ tags that are in the field layout. The cameras can look
+   at different tags. One tag per camera also works, but it is less accurate.
+2. Turn on `/Tunables/Calibration/CalibrateSideCameras`, and don't move the robot. It works while
+   disabled and stops after 3 seconds.
 3. Copy `Calibration/rightCam/transform` and `Calibration/leftCam/transform` into their entries in
    `CAMERAS`, and deploy.
 
-`frontCam` gives the robot's pose, and the other two cameras are measured from that. An error in
-step 1 carries over to them.
+MultiTag tells us where each camera is on the field. `frontCam` and its position from step 1 give the
+robot's pose, and the other two cameras are measured from that. An error in step 1 carries over to
+them.
 
-Run each step two or three times and check that the results agree.
+Run step 2 from two or three different spots and check that the results agree.
 
 ## Checking that it works
 

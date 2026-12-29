@@ -146,7 +146,7 @@ explained in [Coordinate Systems](https://docs.photonvision.org/en/latest/docs/a
 
 1. **Front camera:** use the front camera calibration in
    [FrontCameraCalibration.java](src/main/java/first/robot/vision/FrontCameraCalibration.java):
-   put a tag in front of the robot, spin the robot in place, and the code fits the circle the
+   put tag 1 in front of the robot, spin the robot in place, and the code fits the circle the
    camera travels on. It finds the camera's distance from the spin axis, height, and tilt.
 2. **Side cameras:** use
    [SideCameraCalibration.java](src/main/java/first/robot/vision/SideCameraCalibration.java):
@@ -164,10 +164,11 @@ explained in [Coordinate Systems](https://docs.photonvision.org/en/latest/docs/a
 
 **Running step 1 from the dashboard:**
 
-1. Place the robot where the front camera (`frontCam`, first in `CAMERAS`) can see a tag that is in the
-   field layout.
-2. Turn on `/Tunables/Calibration/CalibrateFrontCamera`. It works while the robot is disabled. The first tag seen is
-   used for the whole run (the best one if there are several).
+1. Place the robot where the front camera (`frontCam`, first in `CAMERAS`) can see tag 1, which is
+   the only tag used (`TAG_ID` in `FrontCameraCalibration.java`). Cover any other tags it can see. With
+   MultiTag, PhotonVision works out where tag 1 is from all the tags and the field layout, so an error
+   in another tag's position would get in.
+2. Turn on `/Tunables/Calibration/CalibrateFrontCamera`. It works while the robot is disabled.
 3. Spin the robot slowly in place, with that tag in view for as much of the turn as possible (45°
    or more). `Calibration/frontCam/sampleCount` should go up.
 4. Turn off `CalibrateFrontCamera`. The result appears in `Calibration/frontCam/transform` as Java code (meters and radians):

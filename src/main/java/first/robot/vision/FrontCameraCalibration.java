@@ -48,7 +48,7 @@ import first.robot.Constants.VisionConstants;
 public final class FrontCameraCalibration {
   private final List<Pose3d> samples = new ArrayList<>();
   private Field field = new Field();
-  private int tagId = -1; // set by the first tag seen
+  private static final int TAG_ID = 1; // the only tag used
   private static final double CALIBRATION_MAX_AMBIGUITY = 0.2;
   private static final String CAMERA_NAME = VisionConstants.CAMERAS.get(0).name();
 
@@ -60,7 +60,6 @@ public final class FrontCameraCalibration {
   public void start(Field field) {
     this.field = field;
     samples.clear();
-    tagId = -1;
   }
 
   /**
@@ -69,18 +68,10 @@ public final class FrontCameraCalibration {
    * @param result a result from the camera being calibrated
    */
   public void addResult(PhotonPipelineResult result) {
-    // Targets are sorted best first, so the first usable one is the best.
     for (PhotonTrackedTarget target : result.getTargets()) {
-      int id = target.getFiducialId();
       // Ambiguity is -1 when the pose comes from MultiTag, which is fine to use.
-      if (target.getPoseAmbiguity() > CALIBRATION_MAX_AMBIGUITY) {
-        continue;
-      }
-      if (tagId == -1 && field.getTagPose(id).isPresent()) {
-        // Every sample has to be of the same tag, so stay with this one.
-        tagId = id;
-      }
-      if (id == tagId) {
+      if (target.getFiducialId() == TAG_ID
+          && target.getPoseAmbiguity() <= CALIBRATION_MAX_AMBIGUITY) {
         samples.add(Pose3d.ZERO.transformBy(target.getBestCameraToTarget().inverse()));
       }
     }
@@ -95,7 +86,7 @@ public final class FrontCameraCalibration {
           "Failed: only " + samples.size() + " samples");
       return;
     }
-    Transform3d robotToCamera = fit(samples, field.getTagPose(tagId).get().getZ());
+    Transform3d robotToCamera = fit(samples, field.getTagPose(TAG_ID).get().getZ());
     var t = robotToCamera.getTranslation();
     var r = robotToCamera.getRotation();
     Telemetry.log("Calibration/" + CAMERA_NAME + "/transform", String.format(
