@@ -22,8 +22,7 @@ import first.robot.Constants.VisionConstants;
 import first.robot.vision.TurntableCalibration;
 
 /**
- * Sends the deployed field map to PhotonVision, prints the AprilTags seen by each camera, and
- * calibrates where the cameras are on the robot.
+ * Sends the deployed field map to PhotonVision and calibrates where the cameras are on the robot.
  */
 public class VisionSubsystem extends SubsystemBase {
 
@@ -39,8 +38,7 @@ public class VisionSubsystem extends SubsystemBase {
 
   private Field field = new Field(); // has no tags until the field map is loaded
 
-  private final TurntableCalibration calibration =
-      new TurntableCalibration(VisionConstants.CAMERAS.get(0).name());
+  private final TurntableCalibration calibration = new TurntableCalibration();
 
   public VisionSubsystem() {
     publishFieldLayout();
@@ -55,19 +53,20 @@ public class VisionSubsystem extends SubsystemBase {
    * disabled.
    */
   public Command calibrateCamera() {
-    return startEnd(() -> calibration.start(field), calibration::finish)
+    return startRun(
+            () -> calibration.start(field),
+            () -> cameras.get(0).getAllUnreadResults().forEach(calibration::addResult))
+        .finallyDo(calibration::finish)
         .ignoringDisable(true)
         .withName("CalibrateCamera");
   }
 
   private void publishFieldLayout() {
-    Path file =
-        Filesystem.getDeployDirectory()
-            .toPath()
-            .resolve("fields")
-            .resolve(VisionConstants.FIELD_LAYOUT_FILE);
+    Path file = Filesystem.getDeployDirectory()
+      .toPath()
+      .resolve("fields")
+      .resolve(VisionConstants.FIELD_LAYOUT_FILE);
     try {
-      // Parse it first so that a broken file is reported here and never sent to PhotonVision.
       Field loaded = Field.loadFromFile(file);
       if (loaded.getTags().isEmpty()) {
         throw new IllegalArgumentException("it has no field-tags");
@@ -77,16 +76,6 @@ public class VisionSubsystem extends SubsystemBase {
       Telemetry.log("Vision/activeField", field.getName());
     } catch (Exception e) {
       DriverStationErrors.reportError("Could not load field map " + file + ": " + e, false);
-    }
-  }
-
-  @Override
-  public void periodic() {
-    // Read every loop so PhotonLib's queue doesn't overflow, but only print once per period.
-    for (PhotonCamera camera : cameras) {
-      for (var result : camera.getAllUnreadResults()) {
-        calibration.addResult(camera.getName(), result);
-      }
     }
   }
 }

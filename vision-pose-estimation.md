@@ -110,14 +110,13 @@ private void publishFieldLayout() {
           .resolve(VisionConstants.FIELD_LAYOUT_FILE);
   try {
     // Parse it first so that a broken file is reported here and never sent to PhotonVision.
-    Field field = Field.loadFromFile(file);
-    if (field.getTags().isEmpty()) {
+    Field loaded = Field.loadFromFile(file);
+    if (loaded.getTags().isEmpty()) {
       throw new IllegalArgumentException("it has no field-tags");
     }
     fieldLayoutPublisher.set(Files.readString(file));
+    field = loaded;
     Telemetry.log("Vision/activeField", field.getName());
-    System.out.printf(
-        "[Vision] Field map: %s (%d tags)%n", field.getName(), field.getTags().size());
   } catch (Exception e) {
     DriverStationErrors.reportError("Could not load field map " + file + ": " + e, false);
   }
@@ -161,20 +160,27 @@ explained in [Coordinate Systems](https://docs.photonvision.org/en/latest/docs/a
 
 **Running step 1 from the dashboard:**
 
-1. Place the robot where the first camera in `CAMERA_NAMES` (`frontCam`) can see a tag that is in
-   the field map.
+1. Place the robot where the first camera in `CAMERAS` (`frontCam`) can see a tag that is in the
+   field map.
 2. Turn on `/Tunables/Calibration/Run`. It works while the robot is disabled. The first tag seen is
    used for the whole run (the best one if there are several), and `Calibration/status` shows which.
 3. Spin the robot slowly in place, with that tag in view for as much of the turn as possible (45°
    or more). `Calibration/sampleCount` should go up.
-4. Turn off `Run`. The result appears in `Calibration/status` and the robot console as Java code
-   (meters and radians). It isn't saved, so paste it into `Constants`:
+4. Turn off `Run`. The result appears in `Calibration/status` as Java code (meters and radians):
 
    ```java
    new Transform3d(new Translation3d(0.5, 0.0, 0.5), new Rotation3d(0, 0, 0));
    ```
 
-   `Calibration/fit` shows how good the fit was, and warns if the robot didn't turn enough.
+5. The result isn't saved. Paste it, without the `;`, into that camera's entry in `CAMERAS` in
+   [Constants.java](src/main/java/first/robot/Constants.java):
+
+   ```java
+   new CameraConfig("frontCam", new Transform3d(...)),
+   ```
+
+Nothing reports how good the result is, so run it two or three times and check that the results
+agree with each other and with a tape measure.
 
 The calibration relies on two things it can't measure:
 
@@ -213,11 +219,12 @@ pattern in PhotonVision's [PhotonPoseEstimator guide](https://docs.photonvision.
 // One of these per camera.
 record VisionCamera(PhotonCamera camera, PhotonPoseEstimator estimator) {}
 
-// field is the map loaded in section 2.
-List<VisionCamera> cameras = List.of(
-    new VisionCamera(new PhotonCamera("leftCam"),  new PhotonPoseEstimator(field, ROBOT_TO_LEFT_CAM)),
-    new VisionCamera(new PhotonCamera("rightCam"), new PhotonPoseEstimator(field, ROBOT_TO_RIGHT_CAM)),
-    new VisionCamera(new PhotonCamera("frontCam"), new PhotonPoseEstimator(field, ROBOT_TO_FRONT_CAM)));
+// field is the map loaded in section 2. CAMERAS has each camera's name and robotToCamera.
+List<VisionCamera> cameras =
+    VisionConstants.CAMERAS.stream()
+        .map(c -> new VisionCamera(
+            new PhotonCamera(c.name()), new PhotonPoseEstimator(field, c.robotToCamera())))
+        .toList();
 
 void updateVision() {
   Rotation2d heading = swerve.getState().Pose.getRotation();
@@ -243,6 +250,10 @@ double toPhoenixTime(double photonSeconds) {
 }
 ```
 
+**Sharing results with the calibration:** `getAllUnreadResults()` returns each result only once, and
+the turntable calibration reads the first camera the same way. Don't run both on that camera at the
+same time, or each will miss some results.
+
 **Single tag:** `estimatePnpDistanceTrigSolvePose` takes only the distance and direction to the tag
 from the camera, and gets the heading from the robot. The angle measured from one tag is the weak
 part of a single-tag solve, and the Pigeon is much better at it. This also avoids picking the
@@ -255,7 +266,7 @@ accurately, but at power-on it doesn't know which way the robot faces on the fie
 [Auton vs. teleop](#auton-vs-teleop) for how the heading gets set.
 
 PhotonLib method names change between seasons; check the docs for the version you
-install. Camera names (`"leftCam"`, ...) must match the names set in PhotonVision. Reading
+install. Camera names in `CAMERAS` must match the names set in PhotonVision. Reading
 raw results is covered in [Getting Target Data](https://docs.photonvision.org/en/latest/docs/programming/photonlib/getting-target-data.html)
 and [Using Target Data](https://docs.photonvision.org/en/latest/docs/programming/photonlib/using-target-data.html).
 
@@ -345,7 +356,7 @@ wrong.
 4. Create one AprilTag pipeline per camera: 3D mode, MultiTag on; name the cameras.
 5. Point PhotonVision's NetworkTables at the SystemCore.
 6. Turntable-calibrate one camera and calculate the other two; enter the three `robotToCamera` transforms in
-   `Constants`.
+   `CAMERAS` in `Constants`.
 7. Add the vision loop above; start with the example std devs.
 8. Drive around, check the AdvantageScope ghosts, tune.
 

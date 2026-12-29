@@ -34,11 +34,5 @@ public final class Constants {
 
     /** Field map to use, from src/main/deploy/fields. Redeploy after changing this or the file. */
     public static final String FIELD_LAYOUT_FILE = "test-field-layout.json";
-
-    /** Calibration ignores tag poses more ambiguous than this. */
-    public static final double CALIBRATION_MAX_AMBIGUITY = 0.2;
-
-    /** Calibration warns if the robot turned less than this while the tag was visible. */
-    public static final double CALIBRATION_MIN_ARC_DEGREES = 45;
   }
 }
