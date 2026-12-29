@@ -1,0 +1,30 @@
+{
+  "name": "Two-tag test layout",
+  "season": "2027",
+  "game": "Test",
+  "program": "frc",
+  "field-dimensions": {
+    "length": 16.541,
+    "width": 8.069
+  },
+  "field-tags": [
+    {
+      "ID": 1,
+      "pose": {
+        "translation": { "x": 0.0, "y": 0.0, "z": 1.0 },
+        "rotation": {
+          "quaternion": { "W": 0.999925069, "X": 0.012043904, "Y": 0.002191166, "Z": 0.0 }
+        }
+      }
+    },
+    {
+      "ID": 2,
+      "pose": {
+        "translation": { "x": -0.001146, "y": 0.216341, "z": 1.001145 },
+        "rotation": {
+          "quaternion": { "W": 0.999751481, "X": 0.019614622, "Y": 0.007378582, "Z": 0.007602641 }
+        }
+      }
+    }
+  ]
+}

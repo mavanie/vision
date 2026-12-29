@@ -1,4 +1,4 @@
-# Multi-Camera Vision Pose Estimation
+ # Multi-Camera Vision Pose Estimation
 
 How the robot uses three cameras to know where it is on the field, in auton and teleop.
 
@@ -69,66 +69,67 @@ The same layout is needed in **two places**, and the robot code supplies both:
    no method for this, so the robot code publishes the file's contents itself. The topic isn't in
    PhotonVision's docs, so recheck it when updating PhotonVision.
 
-#### Several fields
+The robot code does the PhotonVision half today. Give the same map to `PhotonPoseEstimator` when
+pose estimation is added (see [section 4](#4-robot-code-photonlib)).
 
-Keep one file per field. The file name is the field's name:
+#### Choosing the field map
+
+The map only changes when the robot code is deployed. Keep one file per field:
 
 ```
 src/main/deploy/fields/
-  home.json
-  competition1.json
-  competition2.json
+  test-field-layout.json
 ```
 
-- **Add or update a field:** put the file in `fields/` and redeploy.
-- **Switch fields:** pick one from the dashboard dropdown while disabled. No redeploy needed. The
-  robot remembers the choice after a restart.
+`FIELD_LAYOUT_FILE` in [Constants.java](src/main/java/first/robot/Constants.java) picks which one
+to use:
 
 ```java
-private static final String DEFAULT_FIELD = "home";
+public static final String FIELD_LAYOUT_FILE = "test-field-layout.json";
+```
 
-private final Path fieldsDir = Filesystem.getDeployDirectory().toPath().resolve("fields");
-private final Selectable<String> fieldChooser = new Selectable<>();
-private final StringPublisher layoutPublisher =
-    NetworkTableInstance.getDefault().getStringTopic("/photonvision/field_layout").publish();
+- **Update a field:** edit its file in `fields/` and redeploy.
+- **Switch fields:** put the new file in `fields/`, change `FIELD_LAYOUT_FILE`, and redeploy.
 
-// Call once from the constructor.
-void setupFieldChooser() {
-  for (File file : fieldsDir.toFile().listFiles()) {
-    String name = file.getName().replace(".json", "");
-    fieldChooser.add(name, name);
-  }
-  fieldChooser.setDefault(Preferences.getString("field", DEFAULT_FIELD));
-  if (fieldChooser.getSelectedName() == null) { // the remembered field no longer exists
-    fieldChooser.setDefault(DEFAULT_FIELD);
-  }
-  fieldChooser.onChange((name, value) -> useField(name));
-  Tunables.publish("Vision/field", fieldChooser);
-  useField(fieldChooser.getSelectedName());
-}
+[VisionSubsystem.java](src/main/java/first/robot/subsystems/VisionSubsystem.java) sends the map to
+PhotonVision once, when the robot code starts:
 
-// Use this field on the robot and in PhotonVision, and remember it.
-void useField(String name) {
+```java
+// Has to stay open so that PhotonVision still gets the layout if it connects later.
+private final StringPublisher fieldLayoutPublisher =
+    NetworkTableInstance.getDefault()
+        .getStringTopic("/" + PhotonCamera.kTableName + "/field_layout")
+        .publish();
+
+// Called once from the constructor.
+private void publishFieldLayout() {
+  Path file =
+      Filesystem.getDeployDirectory()
+          .toPath()
+          .resolve("fields")
+          .resolve(VisionConstants.FIELD_LAYOUT_FILE);
   try {
-    Path file = fieldsDir.resolve(name + ".json");
+    // Parse it first so that a broken file is reported here and never sent to PhotonVision.
     Field field = Field.loadFromFile(file);
-    cameras.forEach(cam -> cam.estimator().setFieldTags(field));
-    layoutPublisher.set(Files.readString(file));
-    Preferences.setString("field", name);
-    Telemetry.log("Vision/activeField", name);
+    if (field.getTags().isEmpty()) {
+      throw new IllegalArgumentException("it has no field-tags");
+    }
+    fieldLayoutPublisher.set(Files.readString(file));
+    Telemetry.log("Vision/activeField", field.getName());
+    System.out.printf(
+        "[Vision] Field map: %s (%d tags)%n", field.getName(), field.getTags().size());
   } catch (Exception e) {
-    DriverStationErrors.reportError("Could not load field " + name + ": " + e, false);
+    DriverStationErrors.reportError("Could not load field map " + file + ": " + e, false);
   }
 }
 ```
 
 - **Check `Vision/activeField` before the first match at a venue.** The wrong field gives poses that
-  look fine but are wrong.
-- The remembered choice wins over `DEFAULT_FIELD`, so change fields with the dropdown, not by
-  editing the default.
+  look fine but are wrong. It shows the `name` inside the JSON, not the file name, so give each
+  field its own `name`.
+- If the file is missing or broken, the robot console shows "Could not load field map" and
+  PhotonVision keeps its previous layout.
 - Every start of the robot code replaces PhotonVision's saved layout, so don't upload one by hand.
-- Deleting a file from the project doesn't remove it from the robot (`deleteOldFiles = false` in
-  `build.gradle`), so it stays in the dropdown.
 
 All the image processing (finding tags, solving their 3D pose) happens on the Mac. When
 only **one** tag is visible, PhotonVision sends the tag's position *relative to the
@@ -186,11 +187,11 @@ pattern in PhotonVision's [PhotonPoseEstimator guide](https://docs.photonvision.
 // One of these per camera.
 record VisionCamera(PhotonCamera camera, PhotonPoseEstimator estimator) {}
 
-// The layouts start empty. setupFieldChooser() from section 2 fills them in.
+// field is the map loaded in section 2.
 List<VisionCamera> cameras = List.of(
-    new VisionCamera(new PhotonCamera("leftCam"),  new PhotonPoseEstimator(new Field(), ROBOT_TO_LEFT_CAM)),
-    new VisionCamera(new PhotonCamera("rightCam"), new PhotonPoseEstimator(new Field(), ROBOT_TO_RIGHT_CAM)),
-    new VisionCamera(new PhotonCamera("frontCam"), new PhotonPoseEstimator(new Field(), ROBOT_TO_FRONT_CAM)));
+    new VisionCamera(new PhotonCamera("leftCam"),  new PhotonPoseEstimator(field, ROBOT_TO_LEFT_CAM)),
+    new VisionCamera(new PhotonCamera("rightCam"), new PhotonPoseEstimator(field, ROBOT_TO_RIGHT_CAM)),
+    new VisionCamera(new PhotonCamera("frontCam"), new PhotonPoseEstimator(field, ROBOT_TO_FRONT_CAM)));
 
 void updateVision() {
   Rotation2d heading = swerve.getState().Pose.getRotation();
@@ -314,7 +315,7 @@ wrong.
 
 1. Lens-calibrate each camera in PhotonVision at its pipeline resolution.
 2. Map the field with apriltag-map-app; export the layout JSON.
-3. Put the layout in `src/main/deploy/fields/`, redeploy, and pick it from the dashboard dropdown.
+3. Put the layout in `src/main/deploy/fields/`, set `FIELD_LAYOUT_FILE` in `Constants`, and redeploy.
 4. Create one AprilTag pipeline per camera: 3D mode, MultiTag on; name the cameras.
 5. Point PhotonVision's NetworkTables at the SystemCore.
 6. Turntable-calibrate one camera and calculate the other two; enter the three `robotToCamera` transforms in

@@ -4,47 +4,74 @@
 
 package first.robot.subsystems;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.photonvision.PhotonCamera;
 import org.photonvision.targeting.PhotonPipelineResult;
 import org.photonvision.targeting.PhotonTrackedTarget;
 import org.wpilib.command2.SubsystemBase;
-import org.wpilib.networktables.MultiSubscriber;
-import org.wpilib.networktables.NetworkTable;
+import org.wpilib.driverstation.DriverStationErrors;
+import org.wpilib.fields.Field;
 import org.wpilib.networktables.NetworkTableInstance;
-import org.wpilib.networktables.PubSubOption;
+import org.wpilib.networktables.StringPublisher;
+import org.wpilib.system.Filesystem;
 import org.wpilib.system.Timer;
+import org.wpilib.telemetry.Telemetry;
+import first.robot.Constants.VisionConstants;
 
-/** Finds every PhotonVision camera on NetworkTables and prints the AprilTags each one sees. */
+/**
+ * Sends the deployed field map to PhotonVision and prints the AprilTags seen by each camera.
+ */
 public class VisionSubsystem extends SubsystemBase {
   private static final double PRINT_PERIOD_SECONDS = 1.0;
 
-  private final NetworkTable photonTable =
-      NetworkTableInstance.getDefault().getTable(PhotonCamera.kTableName);
-
-  // Topics are only visible to us if something subscribes to them, so this has to stay alive for
-  // camera discovery to work.
-  private final MultiSubscriber topicSubscriber =
-      new MultiSubscriber(
-          NetworkTableInstance.getDefault(),
-          new String[] {"/" + PhotonCamera.kTableName + "/"},
-          PubSubOption.TOPICS_ONLY);
-
-  private final Map<String, PhotonCamera> cameras = new HashMap<>();
+  private final List<PhotonCamera> cameras =
+      VisionConstants.CAMERA_NAMES.stream().map(PhotonCamera::new).toList();
   private final Map<String, PhotonPipelineResult> latestResults = new HashMap<>();
   private double lastPrintTime = Timer.getMonotonicTimestamp();
+
+  // PhotonVision saves any layout published here. This has to stay open so that PhotonVision still
+  // gets the layout if it connects after the robot code starts.
+  private final StringPublisher fieldLayoutPublisher =
+      NetworkTableInstance.getDefault()
+          .getStringTopic("/" + PhotonCamera.kTableName + "/field_layout")
+          .publish();
+
+  public VisionSubsystem() {
+    publishFieldLayout();
+  }
+
+  private void publishFieldLayout() {
+    Path file =
+        Filesystem.getDeployDirectory()
+            .toPath()
+            .resolve("fields")
+            .resolve(VisionConstants.FIELD_LAYOUT_FILE);
+    try {
+      // Parse it first so that a broken file is reported here and never sent to PhotonVision.
+      Field field = Field.loadFromFile(file);
+      if (field.getTags().isEmpty()) {
+        throw new IllegalArgumentException("it has no field-tags");
+      }
+      fieldLayoutPublisher.set(Files.readString(file));
+      Telemetry.log("Vision/activeField", field.getName());
+    } catch (Exception e) {
+      DriverStationErrors.reportError("Could not load field map " + file + ": " + e, false);
+    }
+  }
 
   @Override
   public void periodic() {
     // Read every loop so PhotonLib's queue doesn't overflow, but only print once per period.
-    cameras.forEach(
-        (name, camera) -> {
-          for (var result : camera.getAllUnreadResults()) {
-            latestResults.put(name, result);
-          }
-        });
+    for (PhotonCamera camera : cameras) {
+      for (var result : camera.getAllUnreadResults()) {
+        latestResults.put(camera.getName(), result);
+      }
+    }
 
     double now = Timer.getMonotonicTimestamp();
     if (now - lastPrintTime < PRINT_PERIOD_SECONDS) {
@@ -52,23 +79,9 @@ public class VisionSubsystem extends SubsystemBase {
     }
     lastPrintTime = now;
 
-    findNewCameras();
-    if (cameras.isEmpty()) {
-      System.out.println("[Vision] No PhotonVision cameras on NetworkTables yet");
-    }
-    for (String name : cameras.keySet()) {
+    for (PhotonCamera camera : cameras) {
       // Removing the result means a stalled camera is never reported using old data.
-      printResult(name, latestResults.remove(name));
-    }
-  }
-
-  private void findNewCameras() {
-    for (String name : photonTable.getSubTables()) {
-      if (!cameras.containsKey(name)
-          && photonTable.getSubTable(name).getTopic("rawBytes").exists()) {
-        System.out.println("[Vision] Found camera '" + name + "'");
-        cameras.put(name, new PhotonCamera(name));
-      }
+      printResult(camera.getName(), latestResults.remove(camera.getName()));
     }
   }
 
