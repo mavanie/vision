@@ -159,6 +159,32 @@ explained in [Coordinate Systems](https://docs.photonvision.org/en/latest/docs/a
    Transform3d robotToB = robotToA.plus(new Transform3d(fieldToA, fieldToB));
    ```
 
+**Running step 1 from the dashboard:**
+
+1. Place the robot where the first camera in `CAMERA_NAMES` (`frontCam`) can see a tag that is in
+   the field map.
+2. Turn on `/Tunables/Calibration/Run`. It works while the robot is disabled. The first tag seen is
+   used for the whole run (the best one if there are several), and `Calibration/status` shows which.
+3. Spin the robot slowly in place, with that tag in view for as much of the turn as possible (45°
+   or more). `Calibration/sampleCount` should go up.
+4. Turn off `Run`. The result appears in `Calibration/status` and the robot console as Java code
+   (meters and radians). It isn't saved, so paste it into `Constants`:
+
+   ```java
+   new Transform3d(new Translation3d(0.5, 0.0, 0.5), new Rotation3d(0, 0, 0));
+   ```
+
+   `Calibration/fit` shows how good the fit was, and warns if the robot didn't turn enough.
+
+The calibration relies on two things it can't measure:
+
+- **Height:** spinning only shows how far the camera is above or below the tag. The tag's height
+  above the floor comes from its `z` in the field map, so an error there goes straight into the
+  camera's `z`.
+- **Front of the robot:** the first camera is assumed to have a yaw of 0, so the direction it points
+  *is* the robot's front. If it is really turned a little, every camera position is turned by the
+  same angle.
+
 This also puts all three cameras in the **same** robot frame (same center, same "forward").
 Errors in the tag map or lens calibration carry over, so do those first.
 
