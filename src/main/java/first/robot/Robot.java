@@ -4,17 +4,13 @@
 
 package first.robot;
 
-import org.wpilib.command2.Command;
 import org.wpilib.command2.CommandScheduler;
 import org.wpilib.command2.button.CommandGamepad;
 import org.wpilib.command2.button.Trigger;
 import org.wpilib.framework.TimedRobot;
 import first.robot.Constants.OperatorConstants;
-import first.robot.commands.Autos;
-import first.robot.commands.ExampleCommand;
-import first.robot.subsystems.ExampleSubsystem;
 import first.robot.subsystems.Swerve;
-import first.robot.subsystems.VisionSubsystem;
+import first.robot.subsystems.Vision;
 
 /**
  * The methods in this class are called automatically corresponding to each mode, as described in
@@ -22,11 +18,8 @@ import first.robot.subsystems.VisionSubsystem;
  * this project, you must also update the Main.java file in the project.
  */
 public class Robot extends TimedRobot {
-  private Command autonomousCommand;
-
-  private final ExampleSubsystem exampleSubsystem = new ExampleSubsystem();
   private final Swerve swerve = new Swerve();
-  private final VisionSubsystem visionSubsystem = new VisionSubsystem(swerve);
+  private final Vision vision = new Vision(swerve);
 
   private final CommandGamepad driverController =
       new CommandGamepad(OperatorConstants.DRIVER_CONTROLLER_PORT);
@@ -47,14 +40,7 @@ public class Robot extends TimedRobot {
    * subclasses for {@link CommandGamepad Gamepad} gamepads or {@link
    * org.wpilib.command2.button.CommandJoystick Flight joysticks}.
    */
-  private void configureBindings() {
-    // Schedule `ExampleCommand` when `exampleCondition` changes to `true`
-    new Trigger(exampleSubsystem::exampleCondition).onTrue(new ExampleCommand(exampleSubsystem));
-
-    // Schedule `exampleMethodCommand` when the Gamepad's right face button is pressed,
-    // cancelling on release.
-    driverController.faceRight().whileTrue(exampleSubsystem.exampleMethodCommand());
-  }
+  private void configureBindings() {}
 
   /**
    * This function is called every 20 ms, no matter the mode. Use this for items like diagnostics
@@ -79,32 +65,16 @@ public class Robot extends TimedRobot {
   @Override
   public void disabledPeriodic() {}
 
-  /** This autonomous runs your autonomous command. */
+  /** This function is called each time autonomous mode starts. */
   @Override
-  public void autonomousStart() {
-    // An example command will be run in autonomous
-    autonomousCommand = Autos.exampleAuto(exampleSubsystem);
-
-    // schedule the autonomous command (example)
-    if (autonomousCommand != null) {
-      CommandScheduler.getInstance().schedule(autonomousCommand);
-    }
-  }
+  public void autonomousStart() {}
 
   /** This function is called periodically during autonomous. */
   @Override
   public void autonomousPeriodic() {}
 
   @Override
-  public void autonomousEnd() {
-    // This makes sure that the autonomous stops running when
-    // autonomous mode ends. If you want the autonomous to
-    // continue until interrupted by another command, remove
-    // this line or comment it out.
-    if (autonomousCommand != null) {
-      autonomousCommand.cancel();
-    }
-  }
+  public void autonomousEnd() {}
 
   /** This function is called each time teleoperated mode starts. */
   @Override

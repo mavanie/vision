@@ -1,130 +1,111 @@
-# Vision Subsystem Architecture
+# Vision
 
-Three AprilTag cameras feed PhotonVision on a Mac Mini, which sends results to the robot code
-on the SystemCore over NetworkTables.
+Three cameras look for AprilTags so the robot knows where it is on the field.
 
-For pose estimation (robot code, trust, calibration, tuning), see
-[vision-pose-estimation.md](systemcore-at-home/vision-pose-estimation.md).
+This page explains how it works. For setup steps, code details and tuning, see
+[vision-pose-estimation.md](vision-pose-estimation.md).
 
 ## Overview
 
 ```
-ThriftyBot camera 1 ─┐
-ThriftyBot camera 2 ─┼─ USB-C ─► Mac Mini ─── Ethernet ───► SystemCore
-ThriftyBot camera 3 ─┘           PhotonVision     (NT)      robot code + PhotonLib
+frontCam ─┐
+rightCam ─┼─ USB-C ─► Mac Mini ──── Ethernet ────► SystemCore
+leftCam  ─┘           PhotonVision  (NetworkTables)  robot code + PhotonLib
 ```
 
 | Part | Role |
 |---|---|
-| 3x ThriftyBot cameras | Capture images. Each plugs into a USB-C port on the back of the Mac Mini. |
-| Mac Mini | Vision coprocessor. Runs PhotonVision, with one AprilTag pipeline per camera. |
-| SystemCore | Hosts the NetworkTables server. PhotonLib turns results into robot poses for the swerve pose estimator. |
+| 3x ThriftyBot cameras | Capture images. |
+| Mac Mini | Runs PhotonVision, which finds the tags and works out where they are relative to each camera. |
+| SystemCore | Turns those results into robot poses and gives them to the swerve pose estimator. |
 
-Each camera is processed independently. The swerve pose estimator does the fusion.
+## How it works
 
-## PhotonVision version
+Wheel odometry and the gyro track the robot, but they drift. Tags have known positions on the
+field, so seeing one lets us correct the drift.
 
-Use the latest dev build until a stable release supports WPILib 2027.
+1. PhotonVision finds the tags in each image and records when it was taken.
+2. For each camera, the robot code works out where the robot is:
+   - **2+ tags (MultiTag):** PhotonVision uses all the tags together. This is the most accurate, and
+     it also gives the robot's heading.
+   - **1 tag:** the robot code uses the distance and direction to the tag, plus the heading from
+     the swerve pose. If that heading is wrong, the position is wrong too.
+3. Each pose goes to the swerve pose estimator with how much to trust it. More tags and shorter
+   distances are trusted more.
 
-- **Server:** Open the latest `main`
-  [CI build](https://github.com/PhotonVision/photonvision/actions/workflows/build.yml?query=branch%3Amain+event%3Apush+is%3Asuccess). Scroll to Artifacts and download the `macarm64.jar` file.
-  (under Artifacts).
-- **PhotonLib:** In the same Artifacts page, download `photonlib-*.json`
-- **Java:** 25.
-- Back up the jar and PhotonLib; dev builds disappear.
+The cameras are never combined with each other. Each one gives its own answer, and the swerve pose
+estimator blends them with the odometry.
 
-## Running PhotonVision on the Mac Mini
+This relies on two things being right: the **field layout** (where the tags are) and the **camera
+positions** (where each camera is on the robot).
 
-An Automator app starts PhotonVision and restarts it if it exits. Automator can ask for camera
-permission; under launchd, macOS blocks the cameras without asking.
-
-The Mac Mini must log in automatically at power-on, which requires FileVault to be off.
-
-### Files
-
-Everything lives in `/Users/lightning/visionrunner/`:
+### Code
 
 | File | Purpose |
 |---|---|
-| `photonvision-macarm64.jar` | Symlink to the current build |
-| `PhotonVision.app` | Automator app that runs PhotonVision |
-| `photonvision_config/` | Settings and calibrations, created by PhotonVision. Back this up. |
-| `photonvision.log` | Console output |
+| [Vision.java](src/main/java/first/robot/subsystems/Vision.java) | Reads the cameras, updates the swerve pose, sends the field layout to PhotonVision |
+| [Constants.java](src/main/java/first/robot/Constants.java) | `CAMERAS` (names and positions) and `FIELD_LAYOUT_FILE` |
+| [FrontCameraCalibration.java](src/main/java/first/robot/vision/FrontCameraCalibration.java) | Finds where `frontCam` is |
+| [SideCameraCalibration.java](src/main/java/first/robot/vision/SideCameraCalibration.java) | Finds where `rightCam` and `leftCam` are |
+| [Swerve.java](src/main/java/first/robot/subsystems/Swerve.java) | Holds the robot's pose. Its constants are made up until we have a swerve robot. |
 
-### Java 25
+## Updating the field layout
 
-Install with [asdf](https://asdf-vm.com/guide/getting-started.html) (requires [Homebrew](https://brew.sh)):
+The layouts are in `src/main/deploy/fields/`. The robot code uses the layout itself and also sends it to
+PhotonVision, so don't upload one to PhotonVision by hand.
 
-```bash
-brew install asdf
-echo 'export PATH="$HOME/.asdf/shims:$PATH"' >> ~/.zshrc && source ~/.zshrc
-asdf plugin add java
-asdf install java openjdk-25
-cd ~/visionrunner && asdf set java openjdk-25
-asdf which java   # must match the path in the Automator app
-```
+1. Measure the tags with the apriltag-map-app and export the JSON.
+2. Put the file in `src/main/deploy/fields/`. Give each field its own `name` inside the JSON.
+3. If the file name is new, set `FIELD_LAYOUT_FILE` in `Constants.java` to it.
+4. Deploy the robot code.
+5. Check that `Vision/fieldLayoutName` shows the right name. If the file is missing or broken, the
+   console says "Could not load field layout" and PhotonVision keeps its old layout.
 
-### Setup
+## Calibrating the cameras
 
-1. In Automator, create an **Application** with one **Run Shell Script** action:
+This finds where each camera is on the robot. Redo it whenever a camera is moved or bumped.
 
-   ```bash
-   cd /Users/lightning/visionrunner || exit 1
-   while true; do
-     /Users/lightning/.asdf/installs/java/openjdk-25/bin/java -jar photonvision-macarm64.jar --platform=WINDOWS_64 >> photonvision.log 2>&1
-     sleep 2
-   done
-   ```
+**Before you start:** the field layout must be right, and each camera needs a lens calibration in
+PhotonVision at the resolution it runs at. Errors in either one carry over. Both steps below work
+while the robot is disabled.
 
-2. Save it as `~/visionrunner/PhotonVision.app`.
-3. Open it from the desktop and allow camera access.
-4. Add it in System Settings > General > Login Items & Extensions > Open at Login.
+### Step 1: frontCam
 
-`--platform=WINDOWS_64` bypasses the "platform is unsupported" check on macOS. Do not
-use a Linux value: it hides USB cameras.
+1. Put the robot where `frontCam` sees a tag that is in the field layout.
+2. Turn on `/Tunables/Calibration/CalibrateFrontCamera`.
+3. Slowly spin the robot in place, at least 45°, keeping the tag in view.
+   `Calibration/frontCam/sampleCount` should go up.
+4. Turn off `CalibrateFrontCamera`.
+5. Copy `Calibration/frontCam/transform` into the `frontCam` entry of `CAMERAS`, and deploy.
 
-To restart PhotonVision, reboot the Mac Mini.
+The camera swings around the robot's center as it spins, and the code fits that circle. Two things
+can't be measured this way:
 
-### Camera Configuration
+- **Height** comes from the tag's height (`z`) in the field layout.
+- **Yaw** is assumed to be 0, so the way `frontCam` points is the front of the robot.
 
-In Photon Vision, use the maximum resolution, 1600x1304, at 60 FPS, BGR. In the AprilTag section, set decimate to 2 to get 60 FPS. In the output, enable multi-tag mode.
+### Step 2: rightCam and leftCam
 
-## Field layout
+1. Park the robot where every camera sees a tag that is in the field layout. They can be different
+   tags, and 2+ tags per camera is better.
+2. Turn on `/Tunables/Calibration/CalibrateSideCameras`, and don't move the robot. It stops after 3 seconds.
+3. Copy `Calibration/rightCam/transform` and `Calibration/leftCam/transform` into their entries in
+   `CAMERAS`, and deploy.
 
-Upload in PhotonVision under Settings > Import Settings > **Field Layout**. Example:
-[field-layout.json](field-layout.json).
+`frontCam` gives the robot's pose, and the other two cameras are measured from that. An error in
+step 1 carries over to them.
 
-```json
-{
-  "name": "Two-tag test layout",
-  "season": "2027",
-  "game": "Test",
-  "program": "frc",
-  "field-dimensions": { "length": 16.541, "width": 8.069 },
-  "field-tags": [
-    {
-      "ID": 1,
-      "pose": {
-        "translation": { "x": 0.0, "y": 0.0, "z": 1.0 },
-        "rotation": { "quaternion": { "W": 1.0, "X": 0.0, "Y": 0.0, "Z": 0.0 } }
-      }
-    }
-  ]
-}
-```
+Run each step two or three times and check that the results agree.
 
-- Units are meters, measured to the tag's center. With no rotation, a tag faces +X; +Z is up.
-- 2026 files are rejected: rename `tags` to `field-tags` and `field` to `field-dimensions`.
-- Official 2027 layouts put the origin at field center, +X toward the blue alliance wall. 2026 used a
-  corner, so real field data also needs its coordinates converted.
+## Checking that it works
 
-## Vendordeps
-- In VSCode, open the wpilib tab and dowload CameraServer and AprilTag.
-- Add PhotonLib downloaded above
+View these in AdvantageScope:
 
-## Open items
+| Value | Shows |
+|---|---|
+| `Vision/frontCam`, `Vision/rightCam`, `Vision/leftCam` | Where each camera thinks the robot is |
+| `Vision/visibleTags` | The tags seen right now |
+| `Swerve/pose` | The final robot pose |
 
-- [ ] Confirm PhotonVision starts and all three cameras reconnect after a reboot.
-- [ ] Choose camera names, mounting positions, resolution and frame rate.
-- [ ] Assign the Mac Mini a static IP and point PhotonVision at the SystemCore's NetworkTables server.
-- [ ] Decide how the Mac Mini is powered on the robot and that it starts up when power is applied.
+- **One camera disagrees with the others:** its position in `CAMERAS` is probably wrong.
+- **All cameras jump near one tag:** that tag is probably wrong in the field layout.

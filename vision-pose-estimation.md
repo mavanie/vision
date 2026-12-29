@@ -56,7 +56,7 @@ arriving at different times, with how much it trusts each one. That is exactly t
 done in PhotonVision at the exact resolution the pipeline uses. Skipping this is the #1
 cause of bad vision poses.
 
-### 2. The field map (apriltag-map-app)
+### 2. The field layout (apriltag-map-app)
 
 Real fields are never exactly the official drawing. The apriltag-map-app measures where
 the tags actually are on a given field and exports a field layout JSON.
@@ -69,12 +69,11 @@ The same layout is needed in **two places**, and the robot code supplies both:
    no method for this, so the robot code publishes the file's contents itself. The topic isn't in
    PhotonVision's docs, so recheck it when updating PhotonVision.
 
-The robot code does the PhotonVision half today. Give the same map to `PhotonPoseEstimator` when
-pose estimation is added (see [section 4](#4-robot-code-photonlib)).
+Both use the file picked below.
 
-#### Choosing the field map
+#### Choosing the field layout
 
-The map only changes when the robot code is deployed. Keep one file per field:
+The layout only changes when the robot code is deployed. Keep one file per field:
 
 ```
 src/main/deploy/fields/
@@ -91,7 +90,7 @@ public static final String FIELD_LAYOUT_FILE = "test-field-layout.json";
 - **Update a field:** edit its file in `fields/` and redeploy.
 - **Switch fields:** put the new file in `fields/`, change `FIELD_LAYOUT_FILE`, and redeploy.
 
-[VisionSubsystem.java](src/main/java/first/robot/subsystems/VisionSubsystem.java) sends the map to
+[Vision.java](src/main/java/first/robot/subsystems/Vision.java) sends the layout to
 PhotonVision once, when the robot code starts:
 
 ```java
@@ -116,43 +115,43 @@ private void publishFieldLayout() {
     }
     fieldLayoutPublisher.set(Files.readString(file));
     field = loaded;
-    Telemetry.log("Vision/activeField", field.getName());
+    Telemetry.log("Vision/fieldLayoutName", field.getName());
   } catch (Exception e) {
-    DriverStationErrors.reportError("Could not load field map " + file + ": " + e, false);
+    DriverStationErrors.reportError("Could not load field layout " + file + ": " + e, false);
   }
 }
 ```
 
-- **Check `Vision/activeField` before the first match at a venue.** The wrong field gives poses that
+- **Check `Vision/fieldLayoutName` before the first match at a venue.** The wrong field gives poses that
   look fine but are wrong. It shows the `name` inside the JSON, not the file name, so give each
   field its own `name`.
-- If the file is missing or broken, the robot console shows "Could not load field map" and
+- If the file is missing or broken, the robot console shows "Could not load field layout" and
   PhotonVision keeps its previous layout.
 - Every start of the robot code replaces PhotonVision's saved layout, so don't upload one by hand.
 
 All the image processing (finding tags, solving their 3D pose) happens on the Mac. When
 only **one** tag is visible, PhotonVision sends the tag's position *relative to the
 camera* and no field pose. PhotonLib on the robot finishes the job with a little math:
-where the tag is on the field (from this copy of the map), the tag's position relative to
-the camera, and the camera's position on the robot. If the two copies of the map differ,
+where the tag is on the field (from this copy of the layout), the tag's position relative to
+the camera, and the camera's position on the robot. If the two copies of the layout differ,
 MultiTag and single-tag estimates will disagree.
 
-### 3. Camera positions on the robot (turntable calibration)
+### 3. Camera positions on the robot
 
 The robot code needs to know where each camera is relative to the robot center: its
 x/y/z position and roll/pitch/yaw. This is the `robotToCamera` transform (axes are
 explained in [Coordinate Systems](https://docs.photonvision.org/en/latest/docs/apriltag-pipelines/coordinate-systems.html)).
 
-**Calibrate one camera on the turntable, then calculate the other two from it.**
+**Calibrate the front camera by spinning the robot, then calculate the side cameras from it.**
 
-1. **First camera:** use the turntable calibration in
-   [TurntableCalibration.java](src/main/java/first/robot/vision/TurntableCalibration.java):
+1. **Front camera:** use the front camera calibration in
+   [FrontCameraCalibration.java](src/main/java/first/robot/vision/FrontCameraCalibration.java):
    put a tag in front of the robot, spin the robot in place, and the code fits the circle the
    camera travels on. It finds the camera's distance from the spin axis, height, and tilt.
-2. **Other two cameras:** use
-   [OtherCamerasCalibration.java](src/main/java/first/robot/vision/OtherCamerasCalibration.java):
-   park the robot where every camera sees a tag that is in the field map. They can be different
-   tags. The first camera gives the robot's pose on the field, and each other camera's pose on the
+2. **Side cameras:** use
+   [SideCameraCalibration.java](src/main/java/first/robot/vision/SideCameraCalibration.java):
+   park the robot where every camera sees a tag that is in the field layout. They can be different
+   tags. The front camera gives the robot's pose on the field, and each side camera's pose on the
    field is compared to it:
 
    ```java
@@ -165,13 +164,13 @@ explained in [Coordinate Systems](https://docs.photonvision.org/en/latest/docs/a
 
 **Running step 1 from the dashboard:**
 
-1. Place the robot where the first camera in `CAMERAS` (`frontCam`) can see a tag that is in the
-   field map.
-2. Turn on `/Tunables/Calibration/Run`. It works while the robot is disabled. The first tag seen is
-   used for the whole run (the best one if there are several), and `Calibration/status` shows which.
+1. Place the robot where the front camera (`frontCam`, first in `CAMERAS`) can see a tag that is in the
+   field layout.
+2. Turn on `/Tunables/Calibration/CalibrateFrontCamera`. It works while the robot is disabled. The first tag seen is
+   used for the whole run (the best one if there are several).
 3. Spin the robot slowly in place, with that tag in view for as much of the turn as possible (45°
-   or more). `Calibration/sampleCount` should go up.
-4. Turn off `Run`. The result appears in `Calibration/status` as Java code (meters and radians):
+   or more). `Calibration/frontCam/sampleCount` should go up.
+4. Turn off `CalibrateFrontCamera`. The result appears in `Calibration/frontCam/transform` as Java code (meters and radians):
 
    ```java
    new Transform3d(new Translation3d(0.5, 0.0, 0.5), new Rotation3d(0, 0, 0));
@@ -189,22 +188,23 @@ agree with each other and with a tape measure.
 
 **Running step 2 from the dashboard:**
 
-1. Finish step 1 and redeploy with the first camera's result in `CAMERAS`.
+1. Finish step 1 and redeploy with the front camera's result in `CAMERAS`.
 2. Park the robot where every camera sees a tag, and don't move it.
-3. Turn on `/Tunables/Calibration/RunOthers`. It works while disabled and stops after 3 seconds.
-4. Paste `Calibration/rightCam` and `Calibration/leftCam` into their entries in `CAMERAS`.
+3. Turn on `/Tunables/Calibration/CalibrateSideCameras`. It works while disabled and stops after 3 seconds.
+4. Paste `Calibration/rightCam/transform` and `Calibration/leftCam/transform` into their entries in
+   `CAMERAS`.
 
 The calibration relies on two things it can't measure:
 
 - **Height:** spinning only shows how far the camera is above or below the tag. The tag's height
-  above the floor comes from its `z` in the field map, so an error there goes straight into the
+  above the floor comes from its `z` in the field layout, so an error there goes straight into the
   camera's `z`.
-- **Front of the robot:** the first camera is assumed to have a yaw of 0, so the direction it points
+- **Front of the robot:** the front camera is assumed to have a yaw of 0, so the direction it points
   *is* the robot's front. If it is really turned a little, every camera position is turned by the
   same angle.
 
 This also puts all three cameras in the **same** robot frame (same center, same "forward").
-Errors in the tag map or lens calibration carry over, so do those first.
+Errors in the field layout or lens calibration carry over, so do those first.
 
 Repeat the calibration whenever a camera mount is bumped or moved.
 
@@ -214,7 +214,7 @@ Repeat the calibration whenever a camera mount is bumped or moved.
 > `v2027.0.0-alpha-2-110-g10c8298f`. What changed from 2026:
 >
 > - `AprilTagFieldLayout` is now `org.wpilib.fields.Field`, and the field JSON format changed
->   (see [VISION.md](../VISION.md#field-layout)). Source:
+>   (see [Field layout format](#field-layout-format)). Source:
 >   [allwpilib#9166](https://github.com/wpilibsuite/allwpilib/pull/9166).
 > - The field origin is the **center of the field**, with +X toward the blue alliance wall. Poses
 >   are not tagged with their coordinate system, so the PhotonVision layout, the robot's layout
@@ -227,7 +227,7 @@ to the drivetrain pose estimator along with how much to trust it. This follows t
 pattern in PhotonVision's [PhotonPoseEstimator guide](https://docs.photonvision.org/en/latest/docs/programming/photonlib/robot-pose-estimator.html)
 (install PhotonLib with the [vendordep instructions](https://docs.photonvision.org/en/latest/docs/programming/photonlib/adding-vendordep.html)).
 
-This is in [VisionSubsystem.java](src/main/java/first/robot/subsystems/VisionSubsystem.java):
+This is in [Vision.java](src/main/java/first/robot/subsystems/Vision.java):
 
 ```java
 private void updateVision() {
@@ -352,8 +352,8 @@ poses as ghost robots.
 
 - All three ghosts agree and sit on the fused pose → everything is working.
 - One camera's ghost is consistently offset or rotated → that camera's `robotToCamera`
-  (turntable calibration) is wrong.
-- All ghosts jump around near certain tags → that tag's position in the field map is off;
+  (camera calibration) is wrong.
+- All ghosts jump around near certain tags → that tag's position in the field layout is off;
   re-run the apriltag-map-app.
 - Ghosts are fine standing still but lag/lead while driving → timestamp / latency issue.
 
@@ -367,10 +367,118 @@ wrong.
 3. Put the layout in `src/main/deploy/fields/`, set `FIELD_LAYOUT_FILE` in `Constants`, and redeploy.
 4. Create one AprilTag pipeline per camera: 3D mode, MultiTag on; name the cameras.
 5. Point PhotonVision's NetworkTables at the SystemCore.
-6. Turntable-calibrate one camera and calculate the other two; enter the three `robotToCamera` transforms in
+6. Calibrate the front camera, then the side cameras; enter the three `robotToCamera` transforms in
    `CAMERAS` in `Constants`.
 7. Put the Tuner X constants in `Swerve.java`; start with the example std devs.
 8. Drive around, check the AdvantageScope ghosts, tune.
+
+## Installation
+
+### PhotonVision version
+
+Use the latest dev build until a stable release supports WPILib 2027.
+
+- **Server:** Open the latest `main`
+  [CI build](https://github.com/PhotonVision/photonvision/actions/workflows/build.yml?query=branch%3Amain+event%3Apush+is%3Asuccess). Scroll to Artifacts and download the `macarm64.jar` file.
+  (under Artifacts).
+- **PhotonLib:** In the same Artifacts page, download `photonlib-*.json`
+- **Java:** 25.
+- Back up the jar and PhotonLib; dev builds disappear.
+
+### Running PhotonVision on the Mac Mini
+
+An Automator app starts PhotonVision and restarts it if it exits. Automator can ask for camera
+permission; under launchd, macOS blocks the cameras without asking.
+
+The Mac Mini must log in automatically at power-on, which requires FileVault to be off.
+
+#### Files
+
+Everything lives in `/Users/lightning/visionrunner/`:
+
+| File | Purpose |
+|---|---|
+| `photonvision-macarm64.jar` | Symlink to the current build |
+| `PhotonVision.app` | Automator app that runs PhotonVision |
+| `photonvision_config/` | Settings and calibrations, created by PhotonVision. Back this up. |
+| `photonvision.log` | Console output |
+
+#### Java 25
+
+Install with [asdf](https://asdf-vm.com/guide/getting-started.html) (requires [Homebrew](https://brew.sh)):
+
+```bash
+brew install asdf
+echo 'export PATH="$HOME/.asdf/shims:$PATH"' >> ~/.zshrc && source ~/.zshrc
+asdf plugin add java
+asdf install java openjdk-25
+cd ~/visionrunner && asdf set java openjdk-25
+asdf which java   # must match the path in the Automator app
+```
+
+#### Setup
+
+1. In Automator, create an **Application** with one **Run Shell Script** action:
+
+   ```bash
+   cd /Users/lightning/visionrunner || exit 1
+   while true; do
+     /Users/lightning/.asdf/installs/java/openjdk-25/bin/java -jar photonvision-macarm64.jar --platform=WINDOWS_64 >> photonvision.log 2>&1
+     sleep 2
+   done
+   ```
+
+2. Save it as `~/visionrunner/PhotonVision.app`.
+3. Open it from the desktop and allow camera access.
+4. Add it in System Settings > General > Login Items & Extensions > Open at Login.
+
+`--platform=WINDOWS_64` bypasses the "platform is unsupported" check on macOS. Do not
+use a Linux value: it hides USB cameras.
+
+To restart PhotonVision, reboot the Mac Mini.
+
+#### Camera Configuration
+
+In Photon Vision, use the maximum resolution, 1600x1304, at 60 FPS, BGR. In the AprilTag section, set decimate to 2 to get 60 FPS. In the output, enable multi-tag mode.
+
+### Field layout format
+
+The robot code sends this to PhotonVision (see [section 2](#2-the-field-layout-apriltag-map-app)).
+
+```json
+{
+  "name": "Two-tag test layout",
+  "season": "2027",
+  "game": "Test",
+  "program": "frc",
+  "field-dimensions": { "length": 16.541, "width": 8.069 },
+  "field-tags": [
+    {
+      "ID": 1,
+      "pose": {
+        "translation": { "x": 0.0, "y": 0.0, "z": 1.0 },
+        "rotation": { "quaternion": { "W": 1.0, "X": 0.0, "Y": 0.0, "Z": 0.0 } }
+      }
+    }
+  ]
+}
+```
+
+- Units are meters, measured to the tag's center. With no rotation, a tag faces +X; +Z is up.
+- 2026 files are rejected: rename `tags` to `field-tags` and `field` to `field-dimensions`.
+- Official 2027 layouts put the origin at field center, +X toward the blue alliance wall. 2026 used a
+  corner, so real field data also needs its coordinates converted.
+
+### Vendordeps
+- In VSCode, open the wpilib tab and dowload CameraServer and AprilTag.
+- Add PhotonLib downloaded above
+
+### Open items
+
+- [ ] Confirm PhotonVision starts and all three cameras reconnect after a reboot.
+- [ ] Choose camera names, mounting positions, resolution and frame rate.
+- [ ] Assign the Mac Mini a static IP and point PhotonVision at the SystemCore's NetworkTables server.
+- [ ] Decide how the Mac Mini is powered on the robot and that it starts up when power is applied.
 
 ## PhotonVision docs
 

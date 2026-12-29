@@ -17,13 +17,13 @@ import org.wpilib.telemetry.Telemetry;
 import first.robot.Constants.VisionConstants;
 
 /**
- * Finds where the other cameras are mounted from the first one, while the robot is parked.
+ * Finds where the side cameras are mounted from the front one, while the robot is parked.
  *
- * <p>The first camera's robotToCamera must already be in Constants. It gives the robot's pose on the
- * field, and each other camera's pose on the field is compared to that. The cameras can look at
- * different tags, as long as the tags are in the field map.
+ * <p>The front camera's robotToCamera must already be in Constants. It gives the robot's pose on the
+ * field, and each side camera's pose on the field is compared to that. The cameras can look at
+ * different tags, as long as the tags are in the field layout.
  */
-public final class OtherCamerasCalibration {
+public final class SideCameraCalibration {
   private static final double MAX_AMBIGUITY = 0.2;
 
   private final Map<String, List<Pose3d>> fieldToCamera = new HashMap<>();
@@ -36,22 +36,22 @@ public final class OtherCamerasCalibration {
     VisionConstants.CAMERAS.forEach(c -> fieldToCamera.put(c.name(), new ArrayList<>()));
   }
 
-  /** Collect a camera's pose on the field, from the best tag that is in the field map. */
+  /** Collect a camera's pose on the field, from the best tag that is in the field layout. */
   public void addResult(String cameraName, PhotonPipelineResult result) {
+    List<Pose3d> samples = fieldToCamera.get(cameraName);
     for (PhotonTrackedTarget target : result.getTargets()) {
       var tagPose = field.getTagPose(target.getFiducialId());
       // This works with or without MultiTag. With it, PhotonVision calculates each tag's transform
       // from the MultiTag pose and sets the ambiguity to -1.
       if (tagPose.isPresent() && target.getPoseAmbiguity() <= MAX_AMBIGUITY) {
-        fieldToCamera
-            .get(cameraName)
-            .add(tagPose.get().transformBy(target.getBestCameraToTarget().inverse()));
-        return;
+        samples.add(tagPose.get().transformBy(target.getBestCameraToTarget().inverse()));
+        break;
       }
     }
+    Telemetry.log("Calibration/" + cameraName + "/sampleCount", samples.size());
   }
 
-  /** Report robotToCamera for every camera but the first, under Calibration. */
+  /** Report robotToCamera for each side camera, under Calibration. */
   public void finish() {
     var first = VisionConstants.CAMERAS.get(0);
     for (var camera : VisionConstants.CAMERAS.subList(1, VisionConstants.CAMERAS.size())) {
@@ -59,7 +59,9 @@ public final class OtherCamerasCalibration {
       List<Pose3d> poses = fieldToCamera.get(camera.name());
       if (referencePoses.isEmpty() || poses.isEmpty()) {
         String missing = referencePoses.isEmpty() ? first.name() : camera.name();
-        Telemetry.log("Calibration/" + camera.name(), "Failed: " + missing + " saw no usable tag");
+        Telemetry.log(
+            "Calibration/" + camera.name() + "/transform",
+            "Failed: " + missing + " saw no usable tag");
         continue;
       }
 
@@ -68,7 +70,7 @@ public final class OtherCamerasCalibration {
       var t = robotToCamera.getTranslation();
       var r = robotToCamera.getRotation();
       Telemetry.log(
-          "Calibration/" + camera.name(),
+          "Calibration/" + camera.name() + "/transform",
           String.format(
               "new Transform3d(new Translation3d(%.4f, %.4f, %.4f), new Rotation3d(%.5f, %.5f, %.5f))",
               t.getX(), t.getY(), t.getZ(), r.getX(), r.getY(), r.getZ()));

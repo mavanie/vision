@@ -33,14 +33,14 @@ import org.wpilib.system.Timer;
 import org.wpilib.telemetry.Telemetry;
 import org.wpilib.tunable.Tunables;
 import first.robot.Constants.VisionConstants;
-import first.robot.vision.OtherCamerasCalibration;
-import first.robot.vision.TurntableCalibration;
+import first.robot.vision.FrontCameraCalibration;
+import first.robot.vision.SideCameraCalibration;
 
 /**
- * Sends the deployed field map to PhotonVision, corrects the swerve pose from the tags the cameras
+ * Sends the deployed field layout to PhotonVision, corrects the swerve pose from the tags the cameras
  * see, and calibrates where the cameras are on the robot.
  */
-public class VisionSubsystem extends SubsystemBase {
+public class Vision extends SubsystemBase {
   private static class VisionCamera {
     final PhotonCamera camera;
     final PhotonPoseEstimator estimator;
@@ -63,12 +63,12 @@ public class VisionSubsystem extends SubsystemBase {
           .getStringTopic("/" + PhotonCamera.kTableName + "/field_layout")
           .publish();
 
-  private Field field = new Field(); // has no tags until the field map is loaded
+  private Field field = new Field(); // has no tags until the field layout is loaded
 
-  private final TurntableCalibration calibration = new TurntableCalibration();
-  private final OtherCamerasCalibration otherCamerasCalibration = new OtherCamerasCalibration();
+  private final FrontCameraCalibration frontCameraCalibration = new FrontCameraCalibration();
+  private final SideCameraCalibration sideCameraCalibration = new SideCameraCalibration();
 
-  public VisionSubsystem(Swerve swerve) {
+  public Vision(Swerve swerve) {
     this.swerve = swerve;
     publishFieldLayout();
 
@@ -79,8 +79,8 @@ public class VisionSubsystem extends SubsystemBase {
     // As the default command, this pauses during a calibration, which needs the same results.
     setDefaultCommand(run(this::updateVision).ignoringDisable(true).withName("UpdateVision"));
 
-    Tunables.publish("Calibration/Run", calibrateCamera());
-    Tunables.publish("Calibration/RunOthers", calibrateOtherCameras());
+    Tunables.publish("Calibration/CalibrateFrontCamera", calibrateFrontCamera());
+    Tunables.publish("Calibration/CalibrateSideCameras", calibrateSideCameras());
   }
 
   /** Logs where every tag seen right now is on the field, to draw as AdvantageScope vision targets. */
@@ -147,41 +147,41 @@ public class VisionSubsystem extends SubsystemBase {
   }
 
   /**
-   * Finds where the first camera is on the robot, assuming its yaw is 0. Start it, spin the robot in
-   * place in front of any tag in the field map, then stop it to get the result. Works while
+   * Finds where the front camera is on the robot, assuming its yaw is 0. Start it, spin the robot in
+   * place in front of any tag in the field layout, then stop it to get the result. Works while
    * disabled.
    */
-  public Command calibrateCamera() {
+  public Command calibrateFrontCamera() {
     return startRun(
-            () -> calibration.start(field),
-            () -> cameras.get(0).camera.getAllUnreadResults().forEach(calibration::addResult))
-        .finallyDo(calibration::finish)
+            () -> frontCameraCalibration.start(field),
+            () -> cameras.get(0).camera.getAllUnreadResults().forEach(frontCameraCalibration::addResult))
+        .finallyDo(frontCameraCalibration::finish)
         .ignoringDisable(true)
-        .withName("CalibrateCamera");
+        .withName("CalibrateFrontCamera");
   }
 
   /**
-   * Finds where the other cameras are on the robot from the first one. Park the robot where every
-   * camera sees a tag in the field map, then start it. It stops by itself. Works while disabled.
+   * Finds where the side cameras are on the robot from the front one. Park the robot where every
+   * camera sees a tag in the field layout, then start it. It stops by itself. Works while disabled.
    */
-  public Command calibrateOtherCameras() {
+  public Command calibrateSideCameras() {
     return startRun(
             () -> {
               // Throw away results from before the robot was parked.
               cameras.forEach(cam -> cam.camera.getAllUnreadResults());
-              otherCamerasCalibration.start(field);
+              sideCameraCalibration.start(field);
             },
             () -> {
               for (var cam : cameras) {
                 for (var result : cam.camera.getAllUnreadResults()) {
-                  otherCamerasCalibration.addResult(cam.camera.getName(), result);
+                  sideCameraCalibration.addResult(cam.camera.getName(), result);
                 }
               }
             })
         .withTimeout(3)
-        .finallyDo(otherCamerasCalibration::finish)
+        .finallyDo(sideCameraCalibration::finish)
         .ignoringDisable(true)
-        .withName("CalibrateOtherCameras");
+        .withName("CalibrateSideCameras");
   }
 
   private void publishFieldLayout() {
@@ -196,9 +196,9 @@ public class VisionSubsystem extends SubsystemBase {
       }
       fieldLayoutPublisher.set(Files.readString(file));
       field = loaded;
-      Telemetry.log("Vision/activeField", field.getName());
+      Telemetry.log("Vision/fieldLayoutName", field.getName());
     } catch (Exception e) {
-      DriverStationErrors.reportError("Could not load field map " + file + ": " + e, false);
+      DriverStationErrors.reportError("Could not load field layout " + file + ": " + e, false);
     }
   }
 }

@@ -45,21 +45,22 @@ import first.robot.Constants.VisionConstants;
  * direction the camera points (camera yaw = 0). Heights cannot be observed either (only
  * differences), so the height of the tag center above the floor is an input.
  */
-public final class TurntableCalibration {
+public final class FrontCameraCalibration {
   private final List<Pose3d> samples = new ArrayList<>();
   private Field field = new Field();
   private int tagId = -1; // set by the first tag seen
   private static final double CALIBRATION_MAX_AMBIGUITY = 0.2;
+  private static final String CAMERA_NAME = VisionConstants.CAMERAS.get(0).name();
+
   /**
    * Start collecting samples, throwing away any from the last run.
    *
-   * @param field the field map, for the height of the tag
+   * @param field the field layout, for the height of the tag
    */
   public void start(Field field) {
     this.field = field;
     samples.clear();
     tagId = -1;
-    report("Waiting to see a tag in the field map");
   }
 
   /**
@@ -78,32 +79,29 @@ public final class TurntableCalibration {
       if (tagId == -1 && field.getTagPose(id).isPresent()) {
         // Every sample has to be of the same tag, so stay with this one.
         tagId = id;
-        report("Collecting with tag " + id);
       }
       if (id == tagId) {
         samples.add(Pose3d.ZERO.transformBy(target.getBestCameraToTarget().inverse()));
       }
     }
-    Telemetry.log("Calibration/sampleCount", samples.size());
+    Telemetry.log("Calibration/" + CAMERA_NAME + "/sampleCount", samples.size());
   }
 
   /** Fit the samples and report the result. */
   public void finish() {
     if (samples.size() < 3) {
-      report("Failed: only " + samples.size() + " samples");
+      Telemetry.log(
+          "Calibration/" + CAMERA_NAME + "/transform",
+          "Failed: only " + samples.size() + " samples");
       return;
     }
     Transform3d robotToCamera = fit(samples, field.getTagPose(tagId).get().getZ());
     var t = robotToCamera.getTranslation();
     var r = robotToCamera.getRotation();
-    report(String.format(
+    Telemetry.log("Calibration/" + CAMERA_NAME + "/transform", String.format(
       "new Transform3d(new Translation3d(%.4f, %.4f, %.4f), new Rotation3d(%.5f, %.5f, %.5f))",
       t.getX(), t.getY(), t.getZ(), r.getX(), r.getY(), r.getZ())
     );
-  }
-
-  private static void report(String status) {
-    Telemetry.log("Calibration/status", status);
   }
 
   /**
