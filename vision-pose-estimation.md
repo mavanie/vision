@@ -227,44 +227,44 @@ to the drivetrain pose estimator along with how much to trust it. This follows t
 pattern in PhotonVision's [PhotonPoseEstimator guide](https://docs.photonvision.org/en/latest/docs/programming/photonlib/robot-pose-estimator.html)
 (install PhotonLib with the [vendordep instructions](https://docs.photonvision.org/en/latest/docs/programming/photonlib/adding-vendordep.html)).
 
+This is in [VisionSubsystem.java](src/main/java/first/robot/subsystems/VisionSubsystem.java):
+
 ```java
-// One of these per camera.
-record VisionCamera(PhotonCamera camera, PhotonPoseEstimator estimator) {}
-
-// field is the map loaded in section 2. CAMERAS has each camera's name and robotToCamera.
-List<VisionCamera> cameras =
-    VisionConstants.CAMERAS.stream()
-        .map(c -> new VisionCamera(
-            new PhotonCamera(c.name()), new PhotonPoseEstimator(field, c.robotToCamera())))
-        .toList();
-
-void updateVision() {
+private void updateVision() {
   Rotation2d heading = swerve.getState().Pose.getRotation();
 
   for (var cam : cameras) {
     // PhotonLib keeps the last 1 s of headings, to look up the one matching each frame.
-    cam.estimator().addHeadingData(Timer.getMonotonicTimestamp(), heading);
+    cam.estimator.addHeadingData(Timer.getMonotonicTimestamp(), heading);
 
-    for (var result : cam.camera().getAllUnreadResults()) {
-      // Prefer MultiTag (solved on the Mac). Fall back to one tag + robot heading.
-      cam.estimator().estimateCoprocMultiTagPose(result)
-          .or(() -> cam.estimator().estimatePnpDistanceTrigSolvePose(result))
-          .ifPresent(est -> swerve.addVisionMeasurement(
-              est.estimatedPose.toPose2d(), toPhoenixTime(est.timestampSeconds), stdDevsFor(est)));
+    for (var result : cam.camera.getAllUnreadResults()) {
+      // Prefer MultiTag (solved by PhotonVision). Fall back to one tag + robot heading.
+      cam.estimator
+          .estimateCoprocMultiTagPose(result)
+          .or(() -> cam.estimator.estimatePnpDistanceTrigSolvePose(result))
+          .ifPresent(
+              est -> {
+                Telemetry.log("Vision/" + cam.camera.getName(), est.estimatedPose);
+                swerve.addVisionMeasurement(
+                    est.estimatedPose.toPose2d(),
+                    toPhoenixTime(est.timestampSeconds),
+                    stdDevsFor(est));
+              });
     }
   }
 }
-
-// PhotonVision timestamps use WPILib's monotonic clock. Phoenix's addVisionMeasurement wants
-// the Phoenix clock.
-double toPhoenixTime(double photonSeconds) {
-  return photonSeconds - Timer.getMonotonicTimestamp() + Utils.getCurrentTimeSeconds();
-}
 ```
 
+`toPhoenixTime` is needed because PhotonVision timestamps use WPILib's monotonic clock, and Phoenix's
+`addVisionMeasurement` wants the Phoenix clock.
+
 **Sharing results with the calibration:** `getAllUnreadResults()` returns each result only once, and
-the turntable calibration reads the first camera the same way. Don't run both on that camera at the
-same time, or each will miss some results.
+the calibrations read the cameras the same way. `updateVision` is the subsystem's default command, so
+it pauses while a calibration runs and starts again afterwards.
+
+**No swerve robot yet:** [Swerve.java](src/main/java/first/robot/subsystems/Swerve.java) uses made-up
+constants. Until it has real ones and real hardware, look at each camera's own pose in
+`Vision/<camera name>` instead of `Swerve/pose`.
 
 **Single tag:** `estimatePnpDistanceTrigSolvePose` takes only the distance and direction to the tag
 from the camera, and gets the heading from the robot. The angle measured from one tag is the weak
@@ -369,7 +369,7 @@ wrong.
 5. Point PhotonVision's NetworkTables at the SystemCore.
 6. Turntable-calibrate one camera and calculate the other two; enter the three `robotToCamera` transforms in
    `CAMERAS` in `Constants`.
-7. Add the vision loop above; start with the example std devs.
+7. Put the Tuner X constants in `Swerve.java`; start with the example std devs.
 8. Drive around, check the AdvantageScope ghosts, tune.
 
 ## PhotonVision docs

@@ -7,15 +7,29 @@ package first.robot.subsystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
 
+import com.ctre.phoenix6.Utils;
+
+import org.photonvision.EstimatedRobotPose;
 import org.photonvision.PhotonCamera;
+import org.photonvision.PhotonPoseEstimator;
 import org.wpilib.command2.Command;
 import org.wpilib.command2.SubsystemBase;
 import org.wpilib.driverstation.DriverStationErrors;
 import org.wpilib.fields.Field;
+import org.wpilib.math.geometry.Pose3d;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.linalg.Matrix;
+import org.wpilib.math.linalg.VecBuilder;
+import org.wpilib.math.numbers.N1;
+import org.wpilib.math.numbers.N3;
 import org.wpilib.networktables.NetworkTableInstance;
 import org.wpilib.networktables.StringPublisher;
 import org.wpilib.system.Filesystem;
+import org.wpilib.system.Timer;
 import org.wpilib.telemetry.Telemetry;
 import org.wpilib.tunable.Tunables;
 import first.robot.Constants.VisionConstants;
@@ -23,12 +37,24 @@ import first.robot.vision.OtherCamerasCalibration;
 import first.robot.vision.TurntableCalibration;
 
 /**
- * Sends the deployed field map to PhotonVision and calibrates where the cameras are on the robot.
+ * Sends the deployed field map to PhotonVision, corrects the swerve pose from the tags the cameras
+ * see, and calibrates where the cameras are on the robot.
  */
 public class VisionSubsystem extends SubsystemBase {
+  private static class VisionCamera {
+    final PhotonCamera camera;
+    final PhotonPoseEstimator estimator;
+    List<Integer> visibleTagIds = List.of();
+    double lastFrameTime = Double.NEGATIVE_INFINITY;
 
-  private final List<PhotonCamera> cameras =
-      VisionConstants.CAMERAS.stream().map((c) -> new PhotonCamera(c.name())).toList();
+    VisionCamera(PhotonCamera camera, PhotonPoseEstimator estimator) {
+      this.camera = camera;
+      this.estimator = estimator;
+    }
+  }
+
+  private final Swerve swerve;
+  private final List<VisionCamera> cameras;
 
   // PhotonVision saves any layout published here. This has to stay open so that PhotonVision still
   // gets the layout if it connects after the robot code starts.
@@ -42,12 +68,82 @@ public class VisionSubsystem extends SubsystemBase {
   private final TurntableCalibration calibration = new TurntableCalibration();
   private final OtherCamerasCalibration otherCamerasCalibration = new OtherCamerasCalibration();
 
-  public VisionSubsystem() {
+  public VisionSubsystem(Swerve swerve) {
+    this.swerve = swerve;
     publishFieldLayout();
 
-    // Buttons on the dashboard, under /Tunables/Calibration.
+    cameras = VisionConstants.CAMERAS.stream().map(c ->
+      new VisionCamera(new PhotonCamera(c.name()), new PhotonPoseEstimator(field, c.robotToCamera()))
+    ).toList();
+
+    // As the default command, this pauses during a calibration, which needs the same results.
+    setDefaultCommand(run(this::updateVision).ignoringDisable(true).withName("UpdateVision"));
+
     Tunables.publish("Calibration/Run", calibrateCamera());
     Tunables.publish("Calibration/RunOthers", calibrateOtherCameras());
+  }
+
+  /** Logs where every tag seen right now is on the field, to draw as AdvantageScope vision targets. */
+  private void publishVisibleTags() {
+    double now = Timer.getMonotonicTimestamp();
+    Set<Integer> ids = new TreeSet<>();
+    for (var cam : cameras) {
+      // Cameras are slower than the robot loop, so keep their tags until they stop sending frames.
+      if (now - cam.lastFrameTime < 0.25) {
+        ids.addAll(cam.visibleTagIds);
+      }
+    }
+    Telemetry.log(
+        "Vision/visibleTags",
+        ids.stream().map(field::getTagPose).flatMap(Optional::stream).toArray(Pose3d[]::new));
+  }
+
+  /** Gives every new camera result to the swerve pose estimator. */
+  private void updateVision() {
+    Rotation2d heading = swerve.getState().Pose.getRotation();
+
+    for (var cam : cameras) {
+      cam.estimator.addHeadingData(Timer.getMonotonicTimestamp(), heading);
+
+      for (var result : cam.camera.getAllUnreadResults()) {
+        cam.visibleTagIds = result.getTargets().stream().map(t -> t.getFiducialId()).toList();
+        cam.lastFrameTime = Timer.getMonotonicTimestamp();
+
+        cam.estimator.estimateCoprocMultiTagPose(result)
+            .or(() -> cam.estimator.estimatePnpDistanceTrigSolvePose(result))
+            .ifPresent(est -> {
+                  Telemetry.log("Vision/" + cam.camera.getName(), est.estimatedPose);
+                  swerve.addVisionMeasurement(
+                      est.estimatedPose.toPose2d(),
+                      toPhoenixTime(est.timestampSeconds),
+                      stdDevsFor(est));
+                });
+      }
+    }
+    publishVisibleTags();
+  }
+
+  /**
+   * PhotonVision timestamps use WPILib's monotonic clock, but Phoenix's addVisionMeasurement wants
+   * the Phoenix clock.
+   */
+  private static double toPhoenixTime(double photonSeconds) {
+    return photonSeconds - Timer.getMonotonicTimestamp() + Utils.getCurrentTimeSeconds();
+  }
+
+  /** How wrong a pose might be (x meters, y meters, heading radians). Bigger means trust it less. */
+  private static Matrix<N3, N1> stdDevsFor(EstimatedRobotPose est) {
+    int tagCount = est.targetsUsed.size();
+    double avgDist =
+        est.targetsUsed.stream()
+            .mapToDouble(t -> t.getBestCameraToTarget().getTranslation().getNorm())
+            .average()
+            .orElse(99);
+
+    double xy = (tagCount >= 2 ? 0.3 : 0.9) * (1 + avgDist * avgDist / 30);
+    // Single-tag heading IS the robot heading, so it adds nothing. Only MultiTag nudges heading.
+    double theta = tagCount >= 2 ? 0.5 * (1 + avgDist * avgDist / 30) : 9999;
+    return VecBuilder.fill(xy, xy, theta);
   }
 
   /**
@@ -58,7 +154,7 @@ public class VisionSubsystem extends SubsystemBase {
   public Command calibrateCamera() {
     return startRun(
             () -> calibration.start(field),
-            () -> cameras.get(0).getAllUnreadResults().forEach(calibration::addResult))
+            () -> cameras.get(0).camera.getAllUnreadResults().forEach(calibration::addResult))
         .finallyDo(calibration::finish)
         .ignoringDisable(true)
         .withName("CalibrateCamera");
@@ -72,13 +168,13 @@ public class VisionSubsystem extends SubsystemBase {
     return startRun(
             () -> {
               // Throw away results from before the robot was parked.
-              cameras.forEach(PhotonCamera::getAllUnreadResults);
+              cameras.forEach(cam -> cam.camera.getAllUnreadResults());
               otherCamerasCalibration.start(field);
             },
             () -> {
-              for (PhotonCamera camera : cameras) {
-                for (var result : camera.getAllUnreadResults()) {
-                  otherCamerasCalibration.addResult(camera.getName(), result);
+              for (var cam : cameras) {
+                for (var result : cam.camera.getAllUnreadResults()) {
+                  otherCamerasCalibration.addResult(cam.camera.getName(), result);
                 }
               }
             })

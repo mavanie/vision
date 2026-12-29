@@ -13,6 +13,7 @@ import first.robot.Constants.OperatorConstants;
 import first.robot.commands.Autos;
 import first.robot.commands.ExampleCommand;
 import first.robot.subsystems.ExampleSubsystem;
+import first.robot.subsystems.Swerve;
 import first.robot.subsystems.VisionSubsystem;
 
 /**
@@ -24,7 +25,8 @@ public class Robot extends TimedRobot {
   private Command autonomousCommand;
 
   private final ExampleSubsystem exampleSubsystem = new ExampleSubsystem();
-  private final VisionSubsystem visionSubsystem = new VisionSubsystem();
+  private final Swerve swerve = new Swerve();
+  private final VisionSubsystem visionSubsystem = new VisionSubsystem(swerve);
 
   private final CommandGamepad driverController =
       new CommandGamepad(OperatorConstants.DRIVER_CONTROLLER_PORT);
